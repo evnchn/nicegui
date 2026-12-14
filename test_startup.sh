@@ -86,9 +86,12 @@ check() {
     done
 }
 
-check main.py || exit 1
+n=0
+if [[ -z ${STARTUP_SHARD:-} || $STARTUP_SHARD == 0 ]]; then check main.py || exit 1; fi
 for path in examples/*
 do
+    n=$((n + 1))
+    if [[ -n ${STARTUP_SHARD:-} ]] && (( n % 4 != STARTUP_SHARD )); then continue; fi
     # Skip examples/generate_pdf
     if [[ $path == "examples/generate_pdf" ]]; then
         continue # until https://github.com/pygobject/pycairo/issues/387 is fixed
