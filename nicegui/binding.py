@@ -32,6 +32,11 @@ T = TypeVar('T')
 _MISSING = object()
 
 
+def _values_differ(a: Any, b: Any) -> bool:
+    # NaN is the only value that differs from itself, so this covers float, Decimal and numpy NaNs alike
+    return a is not b and a != b and (a == a or b == b)  # noqa: PLR0124 # pylint: disable=comparison-with-itself
+
+
 def _get_attribute(obj: object | Mapping, name: tuple[str, ...]) -> Any:
     try:
         for key in name:
@@ -74,20 +79,21 @@ async def refresh_loop() -> None:
 
 
 def _refresh_step() -> None:
-    t = time.time()
-    for link in active_links:
-        (source_obj, source_name, target_obj, target_name, transform) = link
+    t = time.monotonic()
+    for source_obj, source_name, target_obj, target_name, transform in active_links:
         if (source_value := _get_attribute(source_obj, source_name)) is not _MISSING:
             value = transform(source_value) if transform else source_value
-            if (target_value := _get_attribute(target_obj, target_name)) is _MISSING or target_value != value:
+            if (target_value := _get_attribute(target_obj, target_name)) is _MISSING or _values_differ(target_value, value):
                 _set_attribute(target_obj, target_name, value)
                 _propagate(target_obj, target_name)
-        del link, source_obj, target_obj  # pylint: disable=modified-iterating-list
-    if time.time() - t > MAX_PROPAGATION_TIME:
-        log.warning(f'binding propagation for {len(active_links)} active links took {time.time() - t:.3f} s')
+    elapsed = time.monotonic() - t
+    if elapsed > MAX_PROPAGATION_TIME:
+        log.warning(f'binding propagation for {len(active_links)} active links took {elapsed:.3f} s')
 
 
 def _propagate(source_obj: Any, source_name: tuple[str, ...]) -> None:
+    if (id(source_obj), source_name) not in bindings:
+        return  # most properties are not bound, so skip setting up the propagation
     token = propagation_visited.set(set())
     try:
         _propagate_recursively(source_obj, source_name)
@@ -100,8 +106,6 @@ def _propagate_recursively(source_obj: Any, source_name: tuple[str, ...]) -> Non
     assert visited is not None, 'propagation_visited is not set'
 
     source_obj_id = id(source_obj)
-    if (source_obj_id, source_name) in visited:
-        return
     visited.add((source_obj_id, source_name))
 
     if (source_value := _get_attribute(source_obj, source_name)) is _MISSING:
@@ -112,7 +116,7 @@ def _propagate_recursively(source_obj: Any, source_name: tuple[str, ...]) -> Non
             continue
 
         target_value = transform(source_value) if transform else source_value
-        if (current := _get_attribute(target_obj, target_name)) is _MISSING or current != target_value:
+        if (current := _get_attribute(target_obj, target_name)) is _MISSING or _values_differ(current, target_value):
             _set_attribute(target_obj, target_name, target_value)
             _propagate_recursively(target_obj, target_name)
 
@@ -235,18 +239,17 @@ def bind(self_obj: Any, self_name: str | tuple[str, ...], other_obj: Any, other_
     self_name_tuple = _normalize_name(self_name)
     other_name_tuple = _normalize_name(other_name)
     _check_self_and_other_attribute(self_obj, self_name_tuple, other_obj, other_name_tuple, self_strict, other_strict)
-    bind_from(self_obj, self_name_tuple, other_obj, other_name_tuple,
-              backward=backward, self_strict=False, other_strict=False)
-    bind_to(self_obj, self_name_tuple, other_obj, other_name_tuple,
-            forward=forward, self_strict=False, other_strict=False)
+    _bind_one_way(other_obj, other_name_tuple, self_obj, self_name_tuple, backward)
+    _bind_one_way(self_obj, self_name_tuple, other_obj, other_name_tuple, forward)
 
 
 def _normalize_name(name: str | tuple[str, ...]) -> tuple[str, ...]:
     """Convert property name to normalized tuple format."""
     assert name, 'Property name cannot be empty'
-    if isinstance(name, tuple):
-        assert all(isinstance(key, str) for key in name), 'Property name tuple must contain only strings'
-    return name if isinstance(name, tuple) else (name,)
+    if not isinstance(name, tuple):
+        return (name,)
+    assert all(isinstance(key, str) for key in name), 'Property name tuple must contain only strings'
+    return name
 
 
 def _path_contains_dict(obj: Any, name: tuple[str, ...]) -> bool:
@@ -267,18 +270,30 @@ class BindableProperty:
 
     def __set_name__(self, _, name: str) -> None:
         self.name = name  # pylint: disable=attribute-defined-outside-init
+        self._attribute_name = '___' + name  # pylint: disable=attribute-defined-outside-init
 
     def __get__(self, owner: Any, _=None) -> Any:
-        return getattr(owner, '___' + self.name)
+        return getattr(owner, self._attribute_name)
 
     def __set__(self, owner: Any, value: Any) -> None:
-        has_attr = hasattr(owner, '___' + self.name)
-        value_changed = has_attr and getattr(owner, '___' + self.name) != value
+        attribute_name = self._attribute_name
+        has_attr = hasattr(owner, attribute_name)
+        previous_value = getattr(owner, attribute_name) if has_attr else None
+        value_changed = has_attr and _values_differ(previous_value, value)
         if has_attr and not value_changed:
             return
-        setattr(owner, '___' + self.name, value)
+        setattr(owner, attribute_name, value)
         _propagate(owner, (self.name,))
-        if value_changed and self._change_handler is not None:
+        if value_changed:
+            self._handle_change(owner, value, previous_value)
+
+    def _handle_change(self, owner: Any, value: Any, previous_value: Any) -> None:  # pylint: disable=unused-argument
+        """Notify about a changed value.
+
+        The default calls the ``on_change`` handler with the new value only;
+        subclasses can override this method to also receive the previous value.
+        """
+        if self._change_handler is not None:
             self._change_handler(owner, value)
 
 
@@ -307,11 +322,7 @@ def remove(objects: Iterable[Any]) -> None:
     if not affected_binding_keys:
         return
 
-    active_links[:] = [
-        (source_obj, source_name, target_obj, target_name, transform)
-        for source_obj, source_name, target_obj, target_name, transform in active_links
-        if id(source_obj) not in object_ids and id(target_obj) not in object_ids
-    ]
+    active_links[:] = [link for link in active_links if id(link[0]) not in object_ids and id(link[2]) not in object_ids]
     for binding_key in affected_binding_keys:
         binding_list = bindings[binding_key]
         source_obj_id = binding_key[0]

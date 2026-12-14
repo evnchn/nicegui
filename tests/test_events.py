@@ -16,7 +16,7 @@ def click_sync_no_args():
     ui.label('click_sync_no_args')
 
 
-def click_sync_with_args(_: events.ClickEventArguments):
+def click_sync_with_args(_: events.EventArguments):
     ui.label('click_sync_with_args')
 
 
@@ -25,7 +25,7 @@ async def click_async_no_args():
     ui.label('click_async_no_args')
 
 
-async def click_async_with_args(_: events.ClickEventArguments):
+async def click_async_with_args(_: events.EventArguments):
     await asyncio.sleep(0.1)
     ui.label('click_async_with_args')
 
@@ -217,7 +217,7 @@ def test_server_side_validation(screen: Screen, attribute: Literal['disabled', '
             b.set_visibility(False)
             n.set_visibility(False)
         ui.button('Forbidden', on_click=lambda: ui.run_javascript(f'''
-            getElement({b.id}).$emit("click", {{"id": {b.id}, "listener_id": "{next(iter(b._event_listeners))}"}});
+            getElement({b.id}).$emit("click", {{"id": {b.id}, "listener_id": {next(iter(b._event_listeners))}}});
         '''))  # pylint: disable=protected-access
         ui.button('Allowed', on_click=lambda: n.set_value(42))
 
@@ -266,6 +266,7 @@ def test_value_change_event_arguments(screen: Screen):
     @ui.page('/')
     def page():
         ui.checkbox('Checkbox', on_change=lambda e: events.append((e.value, e.previous_value)))
+        ui.radio({101: 'Alice', 205: 'Bob'}, value=101, on_change=lambda e: events.append((e.value, e.previous_value)))
 
     screen.open('/')
     screen.click('Checkbox')
@@ -276,6 +277,11 @@ def test_value_change_event_arguments(screen: Screen):
     screen.wait_for(lambda: len(events) == 2)
     screen.wait(0.1)
     assert events == [(True, False), (False, True)]
+
+    screen.click('Bob')
+    screen.wait_for(lambda: len(events) == 3)
+    screen.wait(0.1)
+    assert events == [(True, False), (False, True), (205, 101)]
 
 
 async def test_late_event_registration(screen: Screen):

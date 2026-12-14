@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import gzip
-import json
 import logging
 import re
 from collections.abc import AsyncIterator
@@ -13,6 +12,7 @@ import socketio
 import socketio.exceptions
 
 from . import background_tasks, core, helpers
+from . import json as nicegui_json
 from .client import Client
 from .logging import log
 from .timer import Timer as timer
@@ -48,7 +48,7 @@ class Air:
     def _create_relay(self) -> socketio.AsyncClient:
         import httpx2  # pylint: disable=import-outside-toplevel
 
-        relay = socketio.AsyncClient(reconnection=False)  # we reconnect via our own timer
+        relay = socketio.AsyncClient(reconnection=False, json=nicegui_json)  # we reconnect via our own timer
 
         @relay.on('http')
         async def _handle_http(data: dict[str, Any]) -> dict[str, Any]:
@@ -95,7 +95,7 @@ class Air:
         @relay.on('range-request')
         async def _handle_range_request(data: dict[str, Any]) -> dict[str, Any]:
             headers: dict[str, Any] = data['headers']
-            url = next(iter(u for u in core.app.urls if self.remote_url != u)) + data['path']
+            url = next(u for u in core.app.urls if self.remote_url != u) + data['path']
             data['params']['nicegui_chunk_size'] = 1024
             request = httpx2.Request(data['method'], url, params=data['params'], headers=headers)
             self.streaming_client.cookies.clear()  # avoid unbounded memory growth from accumulated Set-Cookie entries
@@ -175,11 +175,6 @@ class Air:
         @relay.on('event')
         def _handle_event(data: dict[str, Any]) -> None:
             if client := Client.instances.get(data['client_id']):
-                args = data['msg']['args']
-                if args and isinstance(args[0], str) and args[0].startswith('{"socket_id":'):
-                    arg0 = json.loads(args[0])
-                    arg0['socket_id'] = client.id  # HACK: translate socket_id of ui.scene's init event
-                    args[0] = json.dumps(arg0)
                 client.handle_event(data['msg'])
 
         @relay.on('log')
@@ -226,7 +221,6 @@ class Air:
                 wait_timeout=5,
             )
             assert self.relay.connected
-            return
         except socketio.exceptions.ConnectionError:
             self.log.debug('Connection error.', stack_info=True)
         except ValueError:  # a tick can land while a disconnect is finishing (Engine.IO still "disconnecting")

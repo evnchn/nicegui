@@ -1,5 +1,6 @@
+import re
 import weakref
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Generic, TypeVar
 
@@ -10,13 +11,25 @@ if TYPE_CHECKING:
 
 T = TypeVar('T', bound='Element')
 
+DECLARATION_PATTERN = re.compile(r'''
+# A declaration is a run of the following parts, so it ends at the first semicolon outside of quotes and parentheses
+(?:
+    [^;'"(]                 # an ordinary character
+    | '[^']*'               # a string in single quotes
+    | "[^"]*"               # a string in double quotes
+    | \(                    # a parenthesized group like "url(data:image/png;base64,...)"
+        (?:[^)'"] | '[^']*' | "[^"]*")*     # which may contain quoted strings with ")"
+      \)
+    | ['"(]                 # an unmatched quote or parenthesis, taken as an ordinary character
+)+
+''', re.VERBOSE)
 
-class Style(ObservableDict, Generic[T]):
+
+class Style(ObservableDict[str, str], Generic[T]):
     __slots__ = ('_element', '_suspend_count')
 
     def __init__(self, *args, element: T, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self._change_handlers.append((self._update, False))  # _update takes no arguments, so skip the signature check
         self._element = weakref.ref(element)
         self._suspend_count = 0
 
@@ -36,6 +49,10 @@ class Style(ObservableDict, Generic[T]):
         if element is None:
             raise RuntimeError('The element this style object belongs to has been deleted.')
         return element
+
+    @property
+    def _own_update(self) -> Callable[[], None] | None:
+        return self._update
 
     def _update(self) -> None:
         if self._suspend_count > 0:
@@ -80,7 +97,7 @@ class Style(ObservableDict, Generic[T]):
     def parse(text: str | None) -> dict[str, str]:
         """Parse a string of styles into a dictionary."""
         result = {}
-        for word in (text or '').split(';'):
+        for word in DECLARATION_PATTERN.findall(text or ''):
             word = word.strip()  # noqa: PLW2901
             if word:
                 key, value = word.split(':', 1)

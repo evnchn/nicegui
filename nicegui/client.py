@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
-from urllib.parse import parse_qs, quote
+from urllib.parse import parse_qs
 
 from fastapi import Request
 from fastapi.responses import Response
@@ -107,8 +107,8 @@ class Client:
 
         self.elements: dict[int, Element] = {}
         self.next_element_id: int = 0
+        self.next_listener_id: int = 0
         self._waiting_for_connection = asyncio.Event()
-        self._waiting_for_disconnect = asyncio.Event()
         self._connected = asyncio.Event()
         self._deleted_event = asyncio.Event()
         self.environ: dict[str, Any] | None = None
@@ -116,6 +116,7 @@ class Client:
         self._num_connections: defaultdict[str, int] = defaultdict(int)
         self._delete_tasks: dict[str, asyncio.Task] = {}
         self._deleted = False
+        self._javascript_request_ids: set[str] = set()
         self._socket_to_document_id: dict[str, str] = {}
         self.tab_id: str | None = None
         self._pinned_tab_id: str | None = None
@@ -139,7 +140,7 @@ class Client:
         self._head_html = ''
         self._body_html = ''
 
-        self.storage = ObservableDict()
+        self.storage: ObservableDict[str, Any] = ObservableDict()
 
         self.connect_handlers: list[Callable] = []
         self.disconnect_handlers: list[Callable] = []
@@ -209,15 +210,7 @@ class Client:
                 background=BackgroundTask(self.delete),
             )
         self.outbox.updates.clear()
-        # Defense in depth: `prefix` is reflected into the page (importmap, <script src>, JS `prefix:`, CSS @import)
-        # via `| safe`, and the X-Forwarded-Prefix part is client-controllable on a directly-exposed app or a
-        # pass-through proxy. Percent-encode it with the RFC 3986 path-legal characters as the safe set (unreserved +
-        # sub-delims + ":" "@" "/", plus "%" so an already-encoded prefix isn't double-encoded): quote() then only
-        # touches characters illegal in a URL path (`"` `<` `>` `\` space, non-ASCII), so nothing can break out of a
-        # sink, yet it's a no-op for any well-formed ASCII prefix. Non-ASCII is always encoded (never raw) but can't
-        # round-trip cleanly, since headers are latin-1.
-        prefix = quote(request.headers.get('X-Forwarded-Prefix', ''), safe="/:@!$&'()*+,;=%") \
-            + request.scope.get('root_path', '')
+        prefix = helpers.get_forwarded_prefix(request) + request.scope.get('root_path', '')
         elements = json.dumps({
             id: element._to_dict() for id, element in self.elements.items()  # pylint: disable=protected-access
         })
@@ -292,10 +285,8 @@ class Client:
 
     async def disconnected(self) -> None:
         """Block execution until the client disconnects."""
-        if not self.has_socket_connection:
-            await self.connected()
+        await self.connected()
         if self.id in self.instances:
-            self._waiting_for_disconnect.set()
             self._deleted_event.clear()
             await self._deleted_event.wait()
 
@@ -326,14 +317,16 @@ class Client:
             self.outbox.enqueue_message('run_javascript', data, self.id)
 
         async def send_and_wait() -> Any:
-            if self.is_deleted:
-                return None
             request_id = str(uuid.uuid4())
             data['request_id'] = request_id
             await self.connected()
             if self.is_deleted:
                 return None
-            return await JavaScriptRequest(request_id, timeout=timeout)
+            self._javascript_request_ids.add(request_id)
+            try:
+                return await JavaScriptRequest(request_id, timeout=timeout)
+            finally:
+                self._javascript_request_ids.discard(request_id)
 
         return AwaitableResponse(None, send_and_wait)  # nothing to fire, the message is already enqueued
 
@@ -344,6 +337,7 @@ class Client:
 
     def download(self, src: str | bytes, filename: str | None = None, media_type: str = '') -> None:
         """Download a file from a given URL or raw bytes."""
+        # NOTE: this is the only message that may carry bytes, so it must not be listed in `_EVENTS_WITHOUT_BYTES`
         self.outbox.enqueue_message('download', {'src': src, 'filename': filename, 'media_type': media_type}, self.id)
 
     def on_connect(self, handler: Callable) -> None:
@@ -539,7 +533,6 @@ class Client:
             self.safe_invoke(t)
         for t in core.app._delete_handlers:  # pylint: disable=protected-access
             self.safe_invoke(t)
-        self._waiting_for_disconnect.clear()
         self._deleted_event.set()
         # NOTE: removing all elements before removing the client from Client.instances ensures
         # that elements are marked as deleted before their client weakref can die (Timer._should_stop relies on this)
@@ -549,6 +542,8 @@ class Client:
         self._deleted = True
         self._connected.set()  # for terminating connected() waits
         self._connected.clear()
+        for request_id in list(self._javascript_request_ids):
+            JavaScriptRequest.resolve(request_id, None)  # for terminating pending run_javascript() awaits
 
     def check_existence(self) -> None:
         """Check if the client still exists and print a warning if it doesn't."""
