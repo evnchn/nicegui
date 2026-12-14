@@ -3,6 +3,7 @@ name: Probe sharded pytest
 on:
   push:
     branches: [probe/shard-pytest]
+  pull_request:
   workflow_dispatch:
 
 permissions:
