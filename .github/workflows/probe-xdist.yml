@@ -1,8 +1,8 @@
-name: Probe xdist with all fixes
+name: Probe xdist with all fixes v2
 
 on:
   push:
-    branches: [probe/xdist-all-fixes]
+    branches: [probe/xdist-all-fixes-v2]
 
 permissions:
   contents: read

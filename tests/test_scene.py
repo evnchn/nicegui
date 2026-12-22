@@ -302,24 +302,21 @@ def test_stl_wireframe(screen: Screen):
 
 def test_no_cyclic_references(screen: Screen):
     objects: weakref.WeakSet = weakref.WeakSet()
-    remaining: list[int] = []
+    scene: ui.scene
 
     @ui.page('/')
     def page():
+        nonlocal scene
         with ui.scene() as scene:
             for _ in range(10):
                 objects.add(scene.box())
 
-        def clear():
-            scene.clear()
-            remaining.append(len(objects))
-
-        ui.button('Clear', on_click=clear)
+        ui.button('Clear', on_click=lambda: (scene.clear(), ui.label('Done')))
 
     screen.open('/')
     screen.click('Clear')
-    screen.wait_for(lambda: len(remaining) == 1)
-    assert remaining == [0]
+    screen.should_contain('Done')
+    assert len(objects) == 0
 
 
 @pytest.mark.parametrize('control_type,constructor', [('map', 'MapControls'), ('trackball', 'TrackballControls')])
