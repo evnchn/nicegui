@@ -361,6 +361,8 @@ class Screen:
 
     def assert_py_logger(self, level: str, message: str | re.Pattern) -> None:
         """Assert that the Python logger has received a message with the given level and text or regex pattern."""
+        with suppress(AssertionError):
+            self.wait_for(lambda: bool(self.caplog.records))  # the message might still be on its way
         try:
             assert self.caplog.records, 'Expected a log message'
             record = self.caplog.records[0]
