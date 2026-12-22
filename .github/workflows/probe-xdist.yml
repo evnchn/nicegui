@@ -1,0 +1,66 @@
+name: Probe xdist on macOS
+
+on:
+  push:
+    branches: [probe/xdist-mac-v4]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} n=${{ matrix.workers }} rep ${{ matrix.rep }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        workers: [3]
+        rep: [1, 2, 3, 4, 5]
+        include:
+          - {os: ubuntu-latest, workers: 4, rep: 101}
+          - {os: ubuntu-latest, workers: 4, rep: 102}
+          - {os: ubuntu-latest, workers: 4, rep: 103}
+          - {os: ubuntu-latest, workers: 4, rep: 104}
+          - {os: ubuntu-latest, workers: 4, rep: 105}
+          - {os: ubuntu-latest, workers: 4, rep: 106}
+          - {os: ubuntu-latest, workers: 4, rep: 107}
+          - {os: ubuntu-latest, workers: 4, rep: 108}
+          - {os: ubuntu-latest, workers: 4, rep: 109}
+          - {os: ubuntu-latest, workers: 4, rep: 110}
+          - {os: ubuntu-latest, workers: 4, rep: 111}
+          - {os: ubuntu-latest, workers: 4, rep: 112}
+          - {os: ubuntu-latest, workers: 4, rep: 113}
+          - {os: ubuntu-latest, workers: 4, rep: 114}
+          - {os: ubuntu-latest, workers: 4, rep: 115}
+          - {os: ubuntu-latest, workers: 4, rep: 116}
+          - {os: ubuntu-latest, workers: 4, rep: 117}
+          - {os: ubuntu-latest, workers: 4, rep: 118}
+          - {os: ubuntu-latest, workers: 4, rep: 119}
+          - {os: ubuntu-latest, workers: 4, rep: 120}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv python install 3.11
+      - run: uv sync --locked --python 3.11
+      - run: python3 -c "import os; print(os.cpu_count())"
+      - name: pytest, no retries
+        shell: bash
+        run: |
+          set -o pipefail
+          uv run --python 3.11 --with pytest-xdist pytest -n ${{ matrix.workers }} -rfE --tb=short --durations=15 --junitxml=junit.xml 2>&1 | tee pytest.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.os }}-n${{ matrix.workers }}-rep${{ matrix.rep }}
+          path: |
+            pytest.log
+            junit.xml
+            screenshots/**/*.failed.png
+          retention-days: 14
