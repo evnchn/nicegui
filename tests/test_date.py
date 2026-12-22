@@ -1,3 +1,5 @@
+import pytest
+
 from nicegui import ui
 from nicegui.testing import Screen
 
@@ -29,6 +31,7 @@ def test_date_with_range(screen: Screen):
     screen.should_contain('4 days')
 
 
+@pytest.mark.usefixtures('slow_updates')  # a slow connection must not lose the first of two quick selections
 def test_date_with_multi_selection(screen: Screen):
     @ui.page('/')
     def page():
@@ -42,6 +45,21 @@ def test_date_with_multi_selection(screen: Screen):
     screen.click('25')
     screen.click('28')
     screen.should_contain('4 days')
+
+
+@pytest.mark.usefixtures('slow_updates')
+def test_rejecting_date_in_change_handler(screen: Screen):
+    @ui.page('/')
+    def page():
+        ui.date(['2023-01-16'], on_change=lambda e: e.sender.set_value(['2023-01-16'])).props('multiple')
+
+    screen.open('/')
+    screen.should_contain('Mon, Jan 16')
+
+    screen.click('19')
+    screen.should_contain('2 days')
+    screen.should_not_contain('2 days')
+    screen.should_contain('Mon, Jan 16')
 
 
 def test_date_with_range_and_multi_selection(screen: Screen):

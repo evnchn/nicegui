@@ -1,12 +1,14 @@
 from typing import Any
 
 from ..defaults import DEFAULT_PROP, DEFAULT_PROPS, resolve_defaults
-from ..events import Handler, ValueChangeEventArguments
+from ..events import GenericEventArguments, Handler, ValueChangeEventArguments
 from .mixins.disableable_element import DisableableElement
 from .mixins.value_element import ValueElement
 
 
 class Date(ValueElement[Any], DisableableElement):
+    # QDate derives a new multi-value from its current one, so it must not wait for the server
+    LOOPBACK = False
 
     @resolve_defaults
     def __init__(self,
@@ -33,3 +35,8 @@ class Date(ValueElement[Any], DisableableElement):
         """
         super().__init__(tag='q-date', value=value, on_value_change=on_change)
         self._props['mask'] = mask
+
+    def _handle_client_change(self, e: GenericEventArguments) -> None:
+        super()._handle_client_change(e)
+        if self._props[self.VALUE_PROP] != self._client_value:
+            self.update()  # a change handler replaced the value the client sent
