@@ -69,8 +69,10 @@ def test_two_upload_elements(screen: Screen):
     screen.open('/')
     screen.should_contain('Test Title 1')
     screen.should_contain('Test Title 2')
-    screen.find_all_by_class('q-uploader__input')[0].send_keys(str(test_path1))
-    screen.find_all_by_class('q-uploader__input')[1].send_keys(str(test_path2))
+    input1, input2 = screen.find_all_by_class('q-uploader__input')  # each input is removed while its upload is running
+    input1.send_keys(str(test_path1))
+    screen.wait_for(lambda: len(results) == 1)
+    input2.send_keys(str(test_path2))
     screen.wait_for(lambda: len(results) == 2)
     assert results[0].file.name == test_path1.name
     assert results[1].file.name == test_path2.name

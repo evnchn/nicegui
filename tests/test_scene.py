@@ -122,7 +122,7 @@ def test_deleting_object_right_after_creation(screen: Screen):
     screen.wait_for_js(f'scene_{scene.id}.getObjectByName("warmup")?.type', 'Mesh')
     screen.click('Create and delete')
     screen.wait_for_js(f'scene_{scene.id}.getObjectByName("group")?.type', 'Group')
-    assert screen.selenium.execute_script(f'return scene_{scene.id}.getObjectByName("box")?.type ?? null') is None
+    screen.wait_for_js(f'scene_{scene.id}.getObjectByName("box")?.type', None)
 
 
 def test_moving_right_after_detaching(screen: Screen):
@@ -302,20 +302,24 @@ def test_stl_wireframe(screen: Screen):
 
 def test_no_cyclic_references(screen: Screen):
     objects: weakref.WeakSet = weakref.WeakSet()
-    scene: ui.scene
+    remaining: list[int] = []
 
     @ui.page('/')
     def page():
-        nonlocal scene
         with ui.scene() as scene:
             for _ in range(10):
                 objects.add(scene.box())
 
-        ui.button('Clear', on_click=scene.clear)
+        def clear():
+            scene.clear()
+            remaining.append(len(objects))
+
+        ui.button('Clear', on_click=clear)
 
     screen.open('/')
     screen.click('Clear')
-    assert len(objects) == 0
+    screen.wait_for(lambda: len(remaining) == 1)
+    assert remaining == [0]
 
 
 @pytest.mark.parametrize('control_type,constructor', [('map', 'MapControls'), ('trackball', 'TrackballControls')])
