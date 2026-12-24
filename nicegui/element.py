@@ -427,6 +427,8 @@ class Element(Visibility):
             client = self._client()
             if client is None:
                 return self
+            if js_handler:
+                helpers.warn_about_old_html_ids(js_handler, client.elements)
             listener = EventListener(
                 id=client.next_listener_id,
                 element_id=self.id,

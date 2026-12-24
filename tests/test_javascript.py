@@ -142,3 +142,29 @@ async def test_received_response_is_not_overwritten_by_client_deletion(user: Use
 
     await user.open('/')
     assert await asyncio.wait_for(result, timeout=1.0) == 42
+
+
+@pytest.mark.parametrize('code, warns', [
+    ('document.getElementById("c{id}").focus()', True),
+    ("document.querySelector('#c{id} input')", True),
+    ('document.querySelectorAll(`div #c{id}`)', True),
+    ('document.getElementById("ng-{id}")', False),
+    ('getHtmlElement({id})', False),
+    ('document.getElementById("c999999")', False),  # no such element, so it can be an ID of the user
+    ('document.getElementById("c{id}a")', False),
+    ('console.log("c{id}")', False),
+])
+@pytest.mark.parametrize('via', ['run_javascript', 'js_handler'])
+async def test_warning_about_old_html_ids(user: User, caplog: pytest.LogCaptureFixture, code: str, warns: bool, via: str):
+    @ui.page('/')
+    def page():
+        label = ui.label('target')
+        js = code.replace('{id}', str(label.id))
+        if via == 'run_javascript':
+            ui.run_javascript(js)
+        else:
+            label.on('click', js_handler=f'() => {{ {js} }}')
+
+    await user.open('/')
+    assert ['ng-<id>' in record.message for record in caplog.records] == [True] * warns
+    caplog.clear()

@@ -313,6 +313,7 @@ class Client:
         # an awaited response adds the request ID to this very dict before the outbox gets a chance to send it,
         # which relies on `AwaitableResponse.__await__` starting `wait_for_result()` without a loop step in between
         data: dict[str, Any] = {'code': code}
+        helpers.warn_about_old_html_ids(code, self.elements)
         if not self.is_deleted:
             self.outbox.enqueue_message('run_javascript', data, self.id)
 

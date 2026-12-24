@@ -13,7 +13,7 @@ from .functions import (
 )
 from .network import find_free_port, format_url, get_forwarded_prefix, is_port_open, loopback_host, schedule_browser
 from .strings import camel_to_title_case, event_type_to_camel_case, kebab_to_camel_case, remove_indentation
-from .warnings import warn_once
+from .warnings import warn_about_old_html_ids, warn_once
 
 __all__ = [
     'NoImplicitAwait',
@@ -41,6 +41,7 @@ __all__ = [
     'should_await',
     'unlink_with_retry',
     'unlink_with_retry_async',
+    'warn_about_old_html_ids',
     'warn_once',
 ]
 
