@@ -1,5 +1,5 @@
 name: probe
-on: {push: {branches: ['probe/startup-and-os']}}
+on: {push: {branches: ['probe/startup-early']}}
 permissions: {contents: read}
 jobs:
   startup:
@@ -16,17 +16,3 @@ jobs:
       - run: ./probe/run.sh
         shell: bash
       - run: ./test_startup.sh
-  os:
-    strategy: {fail-fast: false, matrix: {os: [windows-latest, macos-latest]}}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {persist-credentials: false}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-      - run: uv sync --locked --python 3.11
-      - run: uv run pytest -n 4 -rs --maxfail=1000
-        shell: bash
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with: {name: 'shots-${{ matrix.os }}', path: 'screenshots/**/*.failed.png', if-no-files-found: ignore}
