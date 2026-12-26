@@ -2,7 +2,7 @@
 # the unchanged script from main, with timestamps
 set -e
 export TRACE_ROOT=$PWD TRACE_DIR=/tmp/trace PYTHONPATH=$PWD/probe/trace; mkdir -p $TRACE_DIR
-git show 587badcf3:test_startup.sh > traced.sh
+cp probe/main_startup.sh traced.sh
 python3 - <<'P'
 s = open('traced.sh').read()
 a = '    local pid=$!\n'
